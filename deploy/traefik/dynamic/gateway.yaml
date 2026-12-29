@@ -1,0 +1,37 @@
+{{ $host := env "GATEWAY_HOST" }}
+tls:
+  certificates:
+    - certFile: /certs/tls.crt
+      keyFile: /certs/tls.key
+  options:
+    default: { minVersion: VersionTLS12 }
+
+http:
+  routers:
+    gateway:
+      entryPoints: [websecure]
+      # Metrics stay inside; Prometheus reads them from the gateway directly.
+      rule: "Host(`{{ $host }}`) && !Path(`/metrics`)"
+      service: gateway
+      middlewares: [hsts]
+    gateway-admin:
+      entryPoints: [websecure]
+      rule: "Host(`{{ $host }}`) && (PathPrefix(`/console`) || PathPrefix(`/v2/admin`) || PathPrefix(`/docs`) || Path(`/openapi.json`))"
+      service: gateway
+      middlewares: [admin-networks, hsts]
+
+  middlewares:
+    hsts:
+      headers: { stsSeconds: 31536000 }
+    admin-networks:
+      ipAllowList:
+        sourceRange:
+          {{ range splitList "," (env "ADMIN_NETWORKS") }}
+          - "{{ trim . }}"
+          {{ end }}
+
+  services:
+    gateway:
+      loadBalancer:
+        servers: [{ url: "http://gateway:8000" }]
+        healthCheck: { path: /readyz, interval: 10s, timeout: 3s }

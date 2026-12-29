@@ -1,0 +1,30 @@
+# Static configuration. Routes are in dynamic/. The Docker socket is not mounted.
+entryPoints:
+  web:
+    address: ":8080"
+    http:
+      redirections:
+        entryPoint: { to: ":443", scheme: https }
+  health:
+    address: "127.0.0.1:8081" # for the container's own health check
+  websecure:
+    address: ":8443"
+    http:
+      tls: {}
+      # Rules match on the path, so characters that a service might read as another path are refused.
+      encodedCharacters: { allowEncodedSlash: false, allowEncodedBackSlash: false, allowEncodedNullCharacter: false }
+    # Traefik replaces X-Forwarded-For with the address it sees. Behind another load balancer, list that one:
+    # forwardedHeaders: { trustedIPs: [10.1.2.3/32] }
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+ping: { entryPoint: health }
+log: { level: INFO, format: json }
+global:
+  # Drop X_Gateway_Client and the like: some services read it as X-Gateway-Client, which only the proxy may set.
+  aliasHeadersStrategy: delete
+  checkNewVersion: false
+  sendAnonymousUsage: false

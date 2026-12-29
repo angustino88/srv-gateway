@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<body style="margin:0;padding:24px 0;background:#f3f4f6;font-family:Segoe UI,Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td align="center">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"
+             style="max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;">
+        <tr>
+          <td style="padding:28px;color:#0f172a;font-size:14px;line-height:1.5;">
+            <h1 style="margin:0 0 16px;font-size:20px;">Your {{ app_name }} sign-in code</h1>
+            <p style="margin:0 0 12px;">Hello <strong>{{ username }}</strong>, use this code to sign in:</p>
+            <p style="margin:0 0 16px;font-family:Consolas,monospace;font-size:26px;font-weight:700;letter-spacing:4px;">
+              {{ code }}
+            </p>
+            <p style="margin:0;color:#475569;">
+              It works for {{ minutes }} minutes. If you did not try to sign in, you can ignore this message.
+              Do not share the code with anyone.
+            </p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>
