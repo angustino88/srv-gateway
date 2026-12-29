@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local runtime state: development keys, SQLite database, artifact cache
+var/
+# Real secrets and app manifests stay out of the repository
+deploy/secrets/
+apps/*.yaml
+!apps/*.example.yaml
