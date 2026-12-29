@@ -40,7 +40,9 @@ replace `meta.json` and the package together, and the signature stays valid. Wit
 checksum of every package.
 
 The field is optional, so old indexes keep working. `gatewayctl app check` shows for each version whether its checksum
-is covered. In the build tools it takes one more value per entry: the hash of the exact `meta.json` bytes uploaded.
+is covered. In the build tools it takes one more value per entry: the hash of the exact `meta.json` bytes uploaded. Do
+not edit `meta.json` after signing: the gateway refuses a release that does not match, and answers update checks for it
+with an error.
 
 ## Release steps
 

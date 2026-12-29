@@ -39,14 +39,22 @@ Check the address shown in the console next to a client you know.
 
 The new gateway has its own database. Nothing is imported: computers appear when they first sign in.
 
+The gateway address, including the port, is built into every installed agent. Agents released before the setting
+`LABMANGO_SERVICE_GATEWAY_URL` existed know no other address. Keep the old gateway running until they are updated,
+because they can get that update only from there.
+
 1. Deploy under a new host name. Apply the manifest and run `app check`.
 2. **Check downloads from a test computer.** The deployed agent does not verify certificates for API calls, but it does
    for downloads, against the public certificate authorities in Python. With a certificate from an internal authority,
    downloads from the gateway fail. Either use a publicly trusted certificate, or set `delivery: direct` with a read-only
-   token until the agent trusts your authority.
-3. Point one agent at the new address and watch it sign in, sync and update.
-4. Move the address the agents use. Tokens of the old gateway are refused once, and the agents sign in again by
-   themselves.
+   token until the agent trusts your authority. Agents that know `LABMANGO_SERVICE_GATEWAY_URL` also use `tls.ca_bundle`
+   of their settings for downloads.
+3. Publish an agent release that knows the setting, **through the old gateway**, and wait until the computers run it.
+4. Move one computer first: set the machine-wide variable as an administrator
+   (`setx /M LABMANGO_SERVICE_GATEWAY_URL "https://gateway.example.com"`), restart the agent, and watch it sign in, sync
+   and update. Then set the variable on the other computers, or build the new address into the next agent release and
+   publish that through the old gateway too. Tokens of the old gateway are refused once, and the agents sign in again by
+   themselves. Switch the old gateway off when no computer calls it any more.
 5. Replace the Artifactory key, the server API key and the OTP master code. The previous gateway gave them to anyone who
    sent a computer name, so treat them as known.
 6. Give the agents their own secrets (enrollment). Then remove `secret:read` from passwordless access, and finally turn
