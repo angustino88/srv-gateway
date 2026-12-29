@@ -1,0 +1,44 @@
+# Example manifest. Copy to apps/lab-mango.yaml (ignored by git), adjust, then:
+#   gatewayctl app apply apps/lab-mango.yaml
+#   gatewayctl app check lab-mango
+# A value written as ${NAME} is read from the environment, so secrets stay out of the file.
+
+slug: lab-mango          # clients call /api/lab-mango/... and /v2/apps/lab-mango/...
+name: Lab Mango
+
+auth:
+  # The current agent signs in with its computer name only. Keep this on until every agent is enrolled
+  # with its own secret, limit it to the lab networks, then turn it off.
+  allow_passwordless: true
+  passwordless_networks: [10.0.0.0/8]
+  # The current agent needs all four. secret:read hands the OTP master code and the server API key to any
+  # device on these networks, so remove it as soon as the agents no longer need it.
+  passwordless_scopes: [config:read, package:read, otp:send, secret:read]
+
+package:
+  base_url: https://artifactory.example.com/artifactory
+  repository: tools-generic-release-local
+  package_name: LabMango
+  credential: ${LABMANGO_ARTIFACTORY_TOKEN}    # read-only access or reference token
+  signature_mode: require
+  public_keys:
+    - |
+      -----BEGIN PUBLIC KEY-----
+      MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=
+      -----END PUBLIC KEY-----
+  delivery: proxy        # devices download through the gateway and never see the Artifactory token
+
+channels:
+  stable: {}
+  beta:
+    include_prerelease: true
+
+settings:
+  server.frontend_url: https://labmango.example.com
+  server.backend_url: https://api.labmango.example.com
+  safe_mode.enabled: false
+  otp.email_domain: example.com
+
+secrets:
+  server.api_key: ${LABMANGO_SERVER_API_KEY}
+  otp.master_code: ${LABMANGO_OTP_MASTER_CODE}
