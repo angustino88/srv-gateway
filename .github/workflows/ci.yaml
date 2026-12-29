@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+
+  test-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - run: uv sync --locked
+      - run: uv run pytest -n auto --cov=srv_gateway --cov-fail-under=90
+
+  test-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env: { POSTGRES_USER: gateway, POSTGRES_PASSWORD: gateway }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U gateway" --health-interval 3s --health-retries 20
+      valkey:
+        image: valkey/valkey:9-alpine
+        ports: ["6379:6379"]
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://gateway:gateway@localhost/gateway
+      TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "${{ env.UV_VERSION }}", enable-cache: true }
+      - run: uv sync --locked
+      - name: Migrations match the models, down and up again
+        env: { GATEWAY_DATABASE_URL: "${{ env.TEST_DATABASE_URL }}" }
+        run: |
+          uv run gatewayctl db upgrade
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run gatewayctl db upgrade
+      # The tests then use the migrated schema. They share one database, so they run one after another.
+      - run: uv run pytest
+
+  stack:
+    runs-on: ubuntu-latest
+    env:
+      GATEWAY_HOST: gateway.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack of compose.yaml with new secrets
+        run: |
+          ./deploy/init-secrets.sh
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj "/CN=$GATEWAY_HOST" -addext "subjectAltName=DNS:$GATEWAY_HOST" \
+            -keyout deploy/certs/tls.key -out deploy/certs/tls.crt
+          docker compose up --detach --build --wait --wait-timeout 180
+      - name: Requests through the proxy
+        run: |
+          get() { curl -sS -o /dev/null -w '%{http_code}' --cacert deploy/certs/tls.crt --resolve "$GATEWAY_HOST:443:127.0.0.1" "https://$GATEWAY_HOST$1"; }
+          test "$(get /readyz)" = 200
+          test "$(get /console/)" = 200
+          test "$(get /v2/admin/apps)" = 401
+          test "$(get /metrics)" = 404
+      - if: failure()
+        run: docker compose logs

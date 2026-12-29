@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ log = structlog.get_logger(__name__)
 _CHUNK = 1024 * 1024
 _HOLD_BACK = 64 * 1024
 _PARTIAL_SUFFIX = ".partial"
+_ABANDONED_AFTER = 3600  # seconds without a write
 
 
 @dataclass(frozen=True)
@@ -115,11 +117,16 @@ class ArtifactStore:
         self._tasks: set[asyncio.Task[None]] = set()
 
     def prepare(self) -> None:
-        """Create the directory and remove partial files left by an earlier process of this replica."""
+        """Create the directory and remove partial files of processes that were killed.
+
+        Replicas may share the directory, so a partial file that is still being written stays.
+        """
         self._directory.mkdir(parents=True, exist_ok=True)
-        for leftover in self._directory.glob(f"*/*{_PARTIAL_SUFFIX}"):
-            leftover.unlink(missing_ok=True)
-        metrics.ARTIFACT_CACHE_BYTES.set(sum(size for _, size, _ in self._files()))
+        files = self._files()
+        for modified, _, path in files:
+            if path.suffix == _PARTIAL_SUFFIX and time.time() - modified > _ABANDONED_AFTER:
+                path.unlink(missing_ok=True)
+        metrics.ARTIFACT_CACHE_BYTES.set(sum(size for _, size, _ in files))
 
     async def close(self) -> None:
         for task in self._tasks:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -309,6 +310,17 @@ async def test_transfer_that_ends_before_the_reader_starts(
     assert isinstance(stream, LiveStream)
     await settle(store)
     assert await read(stream) == b"content"
+
+
+def test_only_abandoned_partial_files_are_removed_at_startup(store: ArtifactStore, tmp_path: Path) -> None:
+    folder = next(tmp_path.rglob("artifacts"), tmp_path / "artifacts") / "ab"
+    folder.mkdir(parents=True)
+    abandoned, running = folder / "sha256-ab.1.partial", folder / "sha256-ab.2.partial"
+    for path in (abandoned, running):
+        path.write_bytes(b"part")
+    os.utime(abandoned, (0, 0))
+    store.prepare()
+    assert (abandoned.exists(), running.exists()) == (False, True)
 
 
 async def test_least_recently_used_files_are_removed(

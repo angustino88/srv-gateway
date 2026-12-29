@@ -1,0 +1,34 @@
+# Puts an internal service behind the gateway's sign-in. Copy to dynamic/reports.yaml, adjust, and attach the
+# service to the "srv-gateway_edge" network. Traefik picks the file up without a restart.
+#
+# A client needs an access token with the scope service:reports. The service receives who is calling in
+# X-Gateway-App, X-Gateway-Client and X-Gateway-Scopes. It must accept traffic from the proxy only.
+http:
+  routers:
+    reports:
+      entryPoints: [websecure]
+      rule: 'Host(`{{ env "GATEWAY_HOST" }}`) && PathPrefix(`/services/reports`)'
+      service: reports
+      middlewares: [reports-auth, reports-strip]
+
+  middlewares:
+    reports-auth:
+      forwardAuth:
+        address: "http://gateway:8000/v2/auth/verify?scope=service:reports"
+        # Traefik describes the original request itself instead of passing on X-Forwarded headers of the client.
+        trustForwardHeader: false
+        # These replace whatever the client sent under the same names.
+        authResponseHeaders: [X-Gateway-App, X-Gateway-Client, X-Gateway-Client-Id, X-Gateway-Scopes]
+        maxResponseBodySize: 65536
+    reports-strip:
+      chain: { middlewares: [reports-prefix, reports-token] }
+    reports-prefix:
+      stripPrefix: { prefixes: [/services/reports] }
+    reports-token:
+      # The access token also opens the gateway, so the service does not get to see it.
+      headers: { customRequestHeaders: { Authorization: "" } }
+
+  services:
+    reports:
+      loadBalancer:
+        servers: [{ url: "http://reports:8080" }]

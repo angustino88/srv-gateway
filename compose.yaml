@@ -1,0 +1,114 @@
+# One host: Traefik terminates TLS, the gateway serves the API, PostgreSQL holds the state, Valkey holds
+# caches and rate limits. See docs/operations.md.
+name: srv-gateway
+
+x-gateway: &gateway
+  image: ${GATEWAY_IMAGE:-srv-gateway:local}
+  build: .
+  environment:
+    GATEWAY_ENVIRONMENT: production
+    GATEWAY_PUBLIC_URL: https://${GATEWAY_HOST:?set GATEWAY_HOST in .env}
+    GATEWAY_REDIS_URL: redis://cache:6379/0
+    GATEWAY_SECRETS_DIR: /run/secrets
+    # Only the proxy may say who the client is. Passwordless sign-in depends on that address.
+    GATEWAY_TRUSTED_PROXIES: ${EDGE_PREFIX:-172.30.80}.2
+    GATEWAY_SMTP_HOST: ${GATEWAY_SMTP_HOST:-}
+    GATEWAY_SMTP_PORT: ${GATEWAY_SMTP_PORT:-587}
+    GATEWAY_SMTP_SECURITY: ${GATEWAY_SMTP_SECURITY:-starttls}
+    GATEWAY_SMTP_USERNAME: ${GATEWAY_SMTP_USERNAME:-}
+    GATEWAY_MAIL_FROM: ${GATEWAY_MAIL_FROM:-service-gateway@example.com}
+  secrets: [gateway_database_url, gateway_encryption_keys, gateway_signing_keys, gateway_smtp_password]
+  volumes: [gateway-data:/var/lib/gateway]
+  networks: [edge, backend]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  proxy:
+    image: traefik:v3.8
+    restart: unless-stopped
+    environment:
+      GATEWAY_HOST: ${GATEWAY_HOST:?set GATEWAY_HOST in .env}
+      ADMIN_NETWORKS: ${ADMIN_NETWORKS:-0.0.0.0/0}
+    ports:
+      - "${HTTP_PORT:-80}:8080"
+      - "${HTTPS_PORT:-443}:8443"
+    volumes:
+      - ./deploy/traefik/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ./deploy/traefik/dynamic:/etc/traefik/dynamic:ro
+      - ./deploy/certs:/certs:ro
+    networks:
+      edge:
+        ipv4_address: ${EDGE_PREFIX:-172.30.80}.2
+    depends_on:
+      gateway: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, traefik, healthcheck]
+      interval: 10s
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH] # read the certificate key whoever owns it on the host
+    security_opt: ["no-new-privileges:true"]
+
+  gateway:
+    <<: *gateway
+    restart: unless-stopped
+    stop_grace_period: 40s # running downloads get 30 seconds to finish
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      cache: { condition: service_healthy }
+
+  migrate:
+    <<: *gateway
+    command: [gatewayctl, db, upgrade]
+    healthcheck: { disable: true }
+    depends_on:
+      database: { condition: service_healthy }
+
+  database:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_DB: gateway
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: [database:/var/lib/postgresql]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, pg_isready, --username=gateway, --host=127.0.0.1]
+      interval: 5s
+      start_period: 30s
+
+  cache:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    command: [valkey-server, --save, "", --appendonly, "no", --maxmemory, 256mb, --maxmemory-policy, allkeys-lru]
+    networks: [backend]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 5s
+    read_only: true
+    tmpfs: [/data]
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_PREFIX:-172.30.80}.0/24
+          ip_range: ${EDGE_PREFIX:-172.30.80}.128/25 # keeps the proxy's fixed address free
+  backend:
+    internal: true
+
+volumes:
+  database:
+  gateway-data:
+
+secrets:
+  postgres_password: { file: deploy/secrets/postgres_password }
+  gateway_database_url: { file: deploy/secrets/gateway_database_url }
+  gateway_encryption_keys: { file: deploy/secrets/gateway_encryption_keys }
+  gateway_signing_keys: { file: deploy/secrets/gateway_signing_keys }
+  gateway_smtp_password: { file: deploy/secrets/gateway_smtp_password }
