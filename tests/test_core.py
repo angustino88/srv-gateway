@@ -7,7 +7,7 @@ import time
 import pytest
 from pydantic import ValidationError
 
-from srv_gateway.core.cache import MemoryBackend
+from srv_gateway.core.cache import MemoryBackend, RedisBackend
 from srv_gateway.core.crypto import SecretBox, hash_password, verify_password
 from srv_gateway.core.errors import Unauthenticated
 from srv_gateway.core.keys import generate_encryption_key
@@ -105,3 +105,14 @@ def test_production_refuses_to_start_without_its_services() -> None:
             _env_file=None, environment="production", database_url="sqlite+aiosqlite:///x.db", redis_url="redis://r",
             encryption_keys="k", signing_keys="k", public_url="https://gateway.test",
         )  # fmt: skip
+
+
+async def test_process_continues_alone_while_redis_is_unreachable() -> None:
+    backend = RedisBackend("redis://127.0.0.1:1/0")
+    await backend.set("key", {"a": 1}, 60)
+    assert await backend.get("key") == {"a": 1}
+    waits = [await backend.throttle("name", 2, 60) for _ in range(3)]
+    assert waits[:2] == [0, 0]
+    assert waits[2] > 0
+    assert await backend.ping() is False
+    await backend.close()

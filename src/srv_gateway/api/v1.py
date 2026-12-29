@@ -148,7 +148,8 @@ async def package_list(parameters: Parameters, principal: AppClient, services: S
     return [_package(release) for release in await services.releases.details(source, versions)]
 
 
-@router.api_route("/package/update", methods=["GET", "POST"])
+@router.get("/package/update", operation_id="package_update_query")
+@router.post("/package/update", operation_id="package_update")
 async def package_update(
     parameters: Parameters, principal: AppClient, services: Services, base_url: BaseUrl
 ) -> dict[str, Any]:

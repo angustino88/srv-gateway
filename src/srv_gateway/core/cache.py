@@ -1,13 +1,14 @@
 """Shared cache and rate limiter, on Redis or in process.
 
-Both are best effort: when Redis is unreachable the cache misses and the limiter allows, so an outage
-slows the gateway down instead of stopping every client. Failures are logged and counted.
+When Redis is unreachable, each process continues with a cache and limits of its own, so an outage does
+not stop clients or flood Artifactory. Failures are logged and counted.
 """
 
 from __future__ import annotations
 
 import json
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 import structlog
@@ -89,44 +90,50 @@ class MemoryBackend:
 
 class RedisBackend:
     _PREFIX = "srv-gateway:"
+    _RETRY_AFTER = 5  # seconds without Redis after a failure, so a hanging server does not slow every request
 
     def __init__(self, url: str) -> None:
         self._redis: Redis = Redis.from_url(
             url, decode_responses=True, socket_timeout=2, socket_connect_timeout=2, health_check_interval=30
         )
         self._throttle = self._redis.register_script(_GCRA)
+        self._local = MemoryBackend()
+        self._retry_at = 0.0
 
-    def _failed(self, operation: str, exc: Exception) -> None:
-        metrics.CACHE_ERRORS.labels(operation).inc()
-        log.warning("cache_unavailable", operation=operation, error=type(exc).__name__)
+    async def _run[T](self, operation: str, shared: Callable[[], Awaitable[T]], local: Callable[[], Awaitable[T]]) -> T:
+        if time.monotonic() >= self._retry_at:
+            try:
+                return await shared()
+            except (RedisError, OSError) as exc:
+                self._retry_at = time.monotonic() + self._RETRY_AFTER
+                metrics.CACHE_ERRORS.labels(operation).inc()
+                log.warning("cache_unavailable", operation=operation, error=type(exc).__name__)
+        return await local()
 
     async def get(self, key: str) -> Any | None:
-        try:
+        async def shared() -> Any | None:
             raw = await self._redis.get(self._PREFIX + key)
-        except (RedisError, OSError) as exc:
-            self._failed("get", exc)
-            return None
-        return json.loads(raw) if raw is not None else None
+            return json.loads(raw) if raw is not None else None
+
+        return await self._run("get", shared, lambda: self._local.get(key))
 
     async def set(self, key: str, value: Any, ttl: int) -> None:
-        try:
+        async def shared() -> None:
             await self._redis.set(self._PREFIX + key, json.dumps(value), ex=ttl)
-        except (RedisError, OSError) as exc:
-            self._failed("set", exc)
+
+        await self._run("set", shared, lambda: self._local.set(key, value, ttl))
 
     async def delete(self, key: str) -> None:
-        try:
+        async def shared() -> None:
             await self._redis.delete(self._PREFIX + key)
-        except (RedisError, OSError) as exc:
-            self._failed("delete", exc)
+
+        await self._run("delete", shared, lambda: self._local.delete(key))
 
     async def throttle(self, key: str, limit: int, period: int) -> int:
-        try:
-            wait = await self._throttle(keys=[f"{self._PREFIX}rate:{key}"], args=[period * 1000 / limit, limit])
-        except (RedisError, OSError) as exc:
-            self._failed("throttle", exc)
-            return 0
-        return int(wait)
+        async def shared() -> int:
+            return int(await self._throttle(keys=[f"{self._PREFIX}rate:{key}"], args=[period * 1000 / limit, limit]))
+
+        return await self._run("throttle", shared, lambda: self._local.throttle(key, limit, period))
 
     async def ping(self) -> bool:
         try:
