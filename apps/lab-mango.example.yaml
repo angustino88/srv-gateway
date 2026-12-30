@@ -17,14 +17,17 @@ auth:
 
 package:
   base_url: https://artifactory.example.com/artifactory
+  # Placeholder. Use the repository the agent's build deploys to: the first part of PACKAGE_REPO and META_REPO in its
+  # prj/config/builder/builder_env.bat.
   repository: tools-generic-release-local
   package_name: LabMango
   credential: ${LABMANGO_ARTIFACTORY_TOKEN}    # read-only access or reference token
   signature_mode: require
+  # The key the agent's releases are signed with: prj/config/keys/ed25519_pub.pem in the agent repository.
   public_keys:
     - |
       -----BEGIN PUBLIC KEY-----
-      MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=
+      MCowBQYDK2VwAyEAyIe0cPnhJxtZ+ffwDHU4CmYunfQFWER2sImIZXpypZE=
       -----END PUBLIC KEY-----
   delivery: proxy        # devices download through the gateway and never see the Artifactory token
 
